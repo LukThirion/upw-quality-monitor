@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>UPW Quality Monitor — IRWP Reclaim Loop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#090D14;
+    --panel:#111925;
+    --panel-2:#0C1219;
+    --line:#1E2937;
+    --line-soft:#17212D;
+    --text:#E6EDF3;
+    --muted:#8391A1;
+    --muted-2:#586474;
+    --ok:#2DD4BF;
+    --ok-dim:rgba(45,212,191,.12);
+    --warn:#E7B008;
+    --warn-dim:rgba(231,176,8,.12);
+    --alarm:#F0575C;
+    --alarm-dim:rgba(240,87,92,.12);
+    --accent:#38BDF8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:var(--bg);color:var(--text);font-family:'Inter',system-ui,sans-serif}
+  body{
+    min-height:100vh;
+    padding:22px;
+    background-image:
+      radial-gradient(1200px 600px at 80% -10%, rgba(56,189,248,.05), transparent),
+      linear-gradient(var(--line-soft) 1px, transparent 1px),
+      linear-gradient(90deg, var(--line-soft) 1px, transparent 1px);
+    background-size:auto, 44px 44px, 44px 44px;
+  }
+  .wrap{max-width:1220px;margin:0 auto}
+
+  /* ---------- Header ---------- */
+  header{
+    display:flex;align-items:flex-end;justify-content:space-between;
+    flex-wrap:wrap;gap:18px;
+    padding-bottom:18px;border-bottom:1px solid var(--line);
+  }
+  .brand .eyebrow{
+    font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.22em;
+    text-transform:uppercase;color:var(--accent);margin-bottom:8px;
+  }
+  .brand h1{
+    font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:27px;
+    letter-spacing:-.01em;line-height:1;
+  }
+  .brand .sub{font-size:13px;color:var(--muted);margin-top:7px}
+  .clock{
+    text-align:right;font-family:'JetBrains Mono',monospace;
+  }
+  .clock .t{font-size:22px;font-weight:500;letter-spacing:.02em}
+  .clock .d{font-size:11.5px;color:var(--muted);margin-top:3px;letter-spacing:.08em}
+
+  /* ---------- KPI strip ---------- */
+  .kpis{
+    display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0 22px;
+  }
+  .kpi{
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:15px 16px;position:relative;overflow:hidden;
+  }
+  .kpi .lbl{
+    font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--muted-2);
+  }
+  .kpi .val{font-family:'Space Grotesk',sans-serif;font-size:26px;font-weight:600;margin-top:8px;line-height:1}
+  .kpi .val small{font-size:14px;color:var(--muted);font-weight:500}
+  .kpi.status-ok{border-color:rgba(45,212,191,.35)}
+  .kpi.status-warn{border-color:rgba(231,176,8,.4)}
+  .kpi.status-alarm{border-color:rgba(240,87,92,.5)}
+  .kpi .glow{position:absolute;inset:0;pointer-events:none;opacity:.5}
+  .kpi.status-ok .glow{background:radial-gradient(220px 90px at 100% 0,var(--ok-dim),transparent)}
+  .kpi.status-warn .glow{background:radial-gradient(220px 90px at 100% 0,var(--warn-dim),transparent)}
+  .kpi.status-alarm .glow{background:radial-gradient(220px 90px at 100% 0,var(--alarm-dim),transparent)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:middle}
+  .dot.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+  .dot.warn{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+  .dot.alarm{background:var(--alarm);box-shadow:0 0 10px var(--alarm);animation:pulse 1s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  @media (prefers-reduced-motion:reduce){.dot.alarm{animation:none}}
+
+  /* ---------- Layout ---------- */
+  .grid{display:grid;grid-template-columns:1fr 336px;gap:16px;align-items:start}
+  .sensors{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+
+  /* ---------- Sensor tile ---------- */
+  .tile{
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:14px 15px 12px;position:relative;overflow:hidden;
+    transition:border-color .25s;
+  }
+  .tile::before{
+    content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--muted-2);
+    transition:background .25s;
+  }
+  .tile.ok::before{background:var(--ok)}
+  .tile.warn::before{background:var(--warn)}
+  .tile.alarm::before{background:var(--alarm)}
+  .tile.warn{border-color:rgba(231,176,8,.4)}
+  .tile.alarm{border-color:rgba(240,87,92,.5)}
+  .tile-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+  .tile .name{font-size:13px;font-weight:600;letter-spacing:-.01em}
+  .tile .spec{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted);margin-top:3px}
+  .pill{
+    font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;letter-spacing:.1em;
+    padding:3px 8px;border-radius:20px;white-space:nowrap;text-transform:uppercase;
+  }
+  .pill.ok{color:var(--ok);background:var(--ok-dim)}
+  .pill.warn{color:var(--warn);background:var(--warn-dim)}
+  .pill.alarm{color:var(--alarm);background:var(--alarm-dim)}
+  .readout{display:flex;align-items:baseline;gap:6px;margin:10px 0 2px}
+  .readout .v{font-family:'JetBrains Mono',monospace;font-size:30px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+  .readout .u{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--muted)}
+  .spark{width:100%;height:46px;margin-top:6px;display:block}
+
+  /* ---------- Side panel ---------- */
+  .side{display:flex;flex-direction:column;gap:16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px 16px}
+  .card h2{
+    font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:13px;
+    display:flex;align-items:center;justify-content:space-between;
+  }
+  .controls label{font-size:11px;color:var(--muted);display:block;margin-bottom:6px;font-family:'JetBrains Mono',monospace;letter-spacing:.08em}
+  select,button{font-family:'Inter',sans-serif;font-size:13px}
+  select{
+    width:100%;background:var(--panel-2);color:var(--text);border:1px solid var(--line);
+    border-radius:8px;padding:9px 11px;margin-bottom:11px;cursor:pointer;
+  }
+  select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .btn-row{display:flex;gap:8px}
+  button{
+    flex:1;border:1px solid var(--line);border-radius:8px;padding:9px 10px;cursor:pointer;
+    font-weight:600;letter-spacing:.02em;transition:.15s;
+  }
+  .btn-fault{background:var(--alarm-dim);color:var(--alarm);border-color:rgba(240,87,92,.35)}
+  .btn-fault:hover{background:rgba(240,87,92,.2)}
+  .btn-clear{background:var(--panel-2);color:var(--muted)}
+  .btn-clear:hover{border-color:var(--muted-2);color:var(--text)}
+  .hint{font-size:11px;color:var(--muted-2);margin-top:11px;line-height:1.5}
+
+  .log{max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:0}
+  .log::-webkit-scrollbar{width:6px}
+  .log::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
+  .ev{
+    display:grid;grid-template-columns:58px 1fr;gap:9px;padding:8px 0;
+    border-bottom:1px solid var(--line-soft);font-size:12px;
+  }
+  .ev:last-child{border-bottom:none}
+  .ev .ts{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted-2);padding-top:1px}
+  .ev .msg{line-height:1.35}
+  .ev .lv{font-family:'JetBrains Mono',monospace;font-size:9.5px;font-weight:700;letter-spacing:.1em;margin-right:6px}
+  .ev.warn .lv{color:var(--warn)} .ev.alarm .lv{color:var(--alarm)} .ev.ok .lv{color:var(--ok)}
+  .log-empty{font-size:12px;color:var(--muted-2);padding:6px 0;font-style:italic}
+
+  footer{
+    margin-top:22px;padding-top:16px;border-top:1px solid var(--line);
+    font-size:11px;color:var(--muted-2);line-height:1.6;
+  }
+  footer b{color:var(--muted);font-weight:600}
+
+  @media (max-width:920px){
+    .grid{grid-template-columns:1fr}
+    .kpis{grid-template-columns:repeat(2,1fr)}
+    .side{flex-direction:column}
+  }
+  @media (max-width:560px){
+    body{padding:14px}
+    .sensors{grid-template-columns:1fr}
+    header{align-items:flex-start}
+    .clock{text-align:left}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="eyebrow">IRWP · Reclaim Loop A · Polish Skid 02</div>
+      <h1>Ultrapure Water Quality Monitor</h1>
+      <div class="sub">Live UPW parameter surveillance against fab supply spec · make-up flow 4.75 MGD</div>
+    </div>
+    <div class="clock">
+      <div class="t" id="clock">--:--:--</div>
+      <div class="d" id="uptime">UPTIME 00:00:00</div>
+    </div>
+  </header>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid">
+    <div class="sensors" id="sensors"></div>
+    <div class="side">
+      <div class="card controls">
+        <h2>Fault Simulation</h2>
+        <label for="paramSel">Inject excursion on parameter</label>
+        <select id="paramSel"></select>
+        <div class="btn-row">
+          <button class="btn-fault" id="injectBtn">Inject excursion</button>
+          <button class="btn-clear" id="clearBtn">Reset all</button>
+        </div>
+        <p class="hint">Injecting drives the selected parameter out of spec so you can watch the status logic, KPI rollup, and event log respond in real time — the same alarm chain a fab uses to catch UPW contamination before it reaches the wafer.</p>
+      </div>
+      <div class="card">
+        <h2>Event Log <span id="evCount" style="color:var(--muted-2);font-weight:400"></span></h2>
+        <div class="log" id="log"><div class="log-empty">System nominal — no events logged.</div></div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <b>Reference targets</b> reflect representative SEMI F63-class ultrapure water guidelines for advanced-node fabs: resistivity 18.2 MΩ·cm at 25 °C, and trace contaminants controlled to parts-per-billion and lower. <b>Boron</b> is monitored separately because it passes conventional RO/ion-exchange and demands dedicated removal. Values shown are simulated for demonstration.
+  </footer>
+</div>
+
+<script>
+const PARAMS = [
+  { id:'resistivity', name:'Resistivity',          unit:'MΩ·cm', spec:'target ≥ 18.10', dir:'high', dec:2, nominal:18.20, warn:18.10, alarm:18.00, faultTo:17.94, noise:0.012, yMin:17.85, yMax:18.24 },
+  { id:'toc',         name:'Total Organic Carbon', unit:'ppb',   spec:'target ≤ 1.0',   dir:'low',  dec:2, nominal:0.42, warn:1.0,  alarm:2.0,  faultTo:2.7,   noise:0.05,  yMin:0,    yMax:2.9 },
+  { id:'do',          name:'Dissolved Oxygen',     unit:'ppb',   spec:'target ≤ 1.0',   dir:'low',  dec:2, nominal:0.60, warn:1.0,  alarm:5.0,  faultTo:6.4,   noise:0.08,  yMin:0,    yMax:6.8 },
+  { id:'particles',   name:'Particles > 0.05 µm',  unit:'#/L',   spec:'target ≤ 200',   dir:'low',  dec:0, nominal:64,  warn:200,  alarm:1000, faultTo:1180,  noise:11,    yMin:0,    yMax:1250 },
+  { id:'silica',      name:'Dissolved Silica',     unit:'ppb',   spec:'target ≤ 0.5',   dir:'low',  dec:2, nominal:0.19, warn:0.5,  alarm:1.0,  faultTo:1.28,  noise:0.03,  yMin:0,    yMax:1.35 },
+  { id:'boron',       name:'Boron',                unit:'ppb',   spec:'target ≤ 0.05',  dir:'low',  dec:3, nominal:0.018,warn:0.05, alarm:0.10, faultTo:0.13,  noise:0.004, yMin:0,    yMax:0.14 },
+  { id:'temp',        name:'Loop Temperature',     unit:'°C',    spec:'band 23.0–25.0', dir:'band', dec:1, nominal:24.0, low:23.0, high:25.0, warnLo:22.8, warnHi:25.2, alarmLo:22.5, alarmHi:25.5, faultTo:25.8, noise:0.12, yMin:22, yMax:26 },
+];
+
+const HIST = 48;
+const state = {};
+PARAMS.forEach(p=>{ state[p.id] = { base:p.nominal, value:p.nominal, hist:Array(HIST).fill(p.nominal), fault:false, status:'ok' }; });
+
+function statusOf(p, v){
+  if(p.dir==='high') return v>=p.warn ? 'ok' : (v>=p.alarm ? 'warn' : 'alarm');
+  if(p.dir==='low')  return v<=p.warn ? 'ok' : (v<=p.alarm ? 'warn' : 'alarm');
+  if(p.dir==='band'){
+    if(v<p.alarmLo||v>p.alarmHi) return 'alarm';
+    if(v<p.low||v>p.high) return 'warn';
+    return 'ok';
+  }
+}
+const rank={ok:0,warn:1,alarm:2};
+const fmt=(v,d)=> d===0 ? Math.round(v).toLocaleString() : v.toFixed(d);
+
+let events=[];
+function log(level,msg){
+  const now=new Date();
+  const ts=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0')+':'+String(now.getSeconds()).padStart(2,'0');
+  events.unshift({ts,level,msg});
+  if(events.length>60) events.pop();
+  renderLog();
+}
+function renderLog(){
+  const el=document.getElementById('log');
+  document.getElementById('evCount').textContent = events.length ? '· '+events.length : '';
+  if(!events.length){ el.innerHTML='<div class="log-empty">System nominal — no events logged.</div>'; return; }
+  el.innerHTML = events.map(e=>`<div class="ev ${e.level}"><span class="ts">${e.ts}</span><span class="msg"><span class="lv">${e.level.toUpperCase()}</span>${e.msg}</span></div>`).join('');
+}
+
+function sparkline(p, hist, status){
+  const w=290,h=46,pad=3;
+  const {yMin,yMax}=p, range=yMax-yMin||1;
+  const step=(w-pad*2)/(HIST-1);
+  const pts=hist.map((v,i)=>{
+    const x=pad+i*step;
+    const y=h-pad-((Math.max(yMin,Math.min(yMax,v))-yMin)/range)*(h-pad*2);
+    return [x,y];
+  });
+  const line=pts.map((pt,i)=>(i?'L':'M')+pt[0].toFixed(1)+' '+pt[1].toFixed(1)).join(' ');
+  const area=line+` L ${pts[pts.length-1][0].toFixed(1)} ${h} L ${pts[0][0].toFixed(1)} ${h} Z`;
+  const col=`var(--${status})`;
+  const gid='g_'+p.id;
+  // warn threshold guide (for directional params)
+  let guide='';
+  if(p.dir!=='band'){
+    const gy=h-pad-((Math.max(yMin,Math.min(yMax,p.warn))-yMin)/range)*(h-pad*2);
+    guide=`<line x1="0" y1="${gy.toFixed(1)}" x2="${w}" y2="${gy.toFixed(1)}" stroke="var(--muted-2)" stroke-width="1" stroke-dasharray="3 4" opacity=".5"/>`;
+  }
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="${col}" stop-opacity=".22"/><stop offset="1" stop-color="${col}" stop-opacity="0"/>
+    </linearGradient></defs>
+    ${guide}
+    <path d="${area}" fill="url(#${gid})"/>
+    <path d="${line}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+  </svg>`;
+}
+
+function renderSensors(){
+  const el=document.getElementById('sensors');
+  el.innerHTML = PARAMS.map(p=>{
+    const s=state[p.id];
+    return `<div class="tile ${s.status}">
+      <div class="tile-top">
+        <div><div class="name">${p.name}</div><div class="spec">${p.spec} ${p.unit}</div></div>
+        <span class="pill ${s.status}">${s.status}</span>
+      </div>
+      <div class="readout"><span class="v">${fmt(s.value,p.dec)}</span><span class="u">${p.unit}</span></div>
+      ${sparkline(p,s.hist,s.status)}
+    </div>`;
+  }).join('');
+}
+
+function renderKpis(){
+  let worst='ok', inSpec=0, alarms=0;
+  PARAMS.forEach(p=>{const st=state[p.id].status; if(st==='ok')inSpec++; if(st==='alarm')alarms++; if(rank[st]>rank[worst])worst=st;});
+  const label={ok:'All Nominal',warn:'Watch',alarm:'Alarm'}[worst];
+  document.getElementById('kpis').innerHTML=`
+    <div class="kpi status-${worst}"><div class="glow"></div><div class="lbl">Loop Status</div><div class="val"><span class="dot ${worst}"></span>${label}</div></div>
+    <div class="kpi"><div class="lbl">Parameters In Spec</div><div class="val">${inSpec}<small> / ${PARAMS.length}</small></div></div>
+    <div class="kpi status-${alarms?'alarm':'ok'}"><div class="glow"></div><div class="lbl">Active Alarms</div><div class="val">${alarms}</div></div>
+    <div class="kpi"><div class="lbl">Sample Rate</div><div class="val">1.0<small> Hz</small></div></div>`;
+}
+
+function tick(){
+  PARAMS.forEach(p=>{
+    const s=state[p.id];
+    const goal = s.fault ? p.faultTo : p.nominal;
+    s.base += (goal - s.base)*0.09;                    // smooth ramp
+    const target = s.base + (Math.random()-0.5)*2*p.noise;
+    s.value += (target - s.value)*0.35;
+    s.hist.push(s.value); if(s.hist.length>HIST) s.hist.shift();
+    const ns=statusOf(p,s.value);
+    if(ns!==s.status){
+      if(rank[ns]>rank[s.status]){
+        const lim = ns==='alarm' ? 'alarm limit' : 'warning limit';
+        log(ns, `${p.name} crossed ${lim}`);
+      } else if(ns==='ok'){
+        log('ok', `${p.name} recovered to nominal`);
+      }
+      s.status=ns;
+    }
+  });
+  renderSensors(); renderKpis();
+}
+
+// clock + uptime
+const start=Date.now();
+function clocks(){
+  const now=new Date();
+  document.getElementById('clock').textContent =
+    [now.getHours(),now.getMinutes(),now.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
+  const up=Math.floor((Date.now()-start)/1000);
+  const hh=String(Math.floor(up/3600)).padStart(2,'0'),mm=String(Math.floor(up%3600/60)).padStart(2,'0'),ss=String(up%60).padStart(2,'0');
+  document.getElementById('uptime').textContent=`UPTIME ${hh}:${mm}:${ss}`;
+}
+
+// controls
+const sel=document.getElementById('paramSel');
+sel.innerHTML=PARAMS.map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
+document.getElementById('injectBtn').onclick=()=>{
+  const id=sel.value; state[id].fault=true;
+  log('warn', `Manual excursion injected → ${PARAMS.find(p=>p.id===id).name}`);
+};
+document.getElementById('clearBtn').onclick=()=>{
+  PARAMS.forEach(p=>state[p.id].fault=false);
+  log('ok', 'All simulated faults cleared — returning to nominal');
+};
+
+renderSensors(); renderKpis(); clocks();
+setInterval(tick,1000);
+setInterval(clocks,1000);
+</script>
+</body>
+</html>
