@@ -1,4 +1,5 @@
 # Ultrapure Water (UPW) Quality Monitor
+**[▶ Live demo](https://lukthirion.github.io/upw-quality-monitor/)** — runs in your browser, no install.
 
 A browser based demonstration dashboard that simulates real-time quality monitoring of the ultrapure water used in semiconductor fabrication.
 
